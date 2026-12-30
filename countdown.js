@@ -68,7 +68,8 @@ const openingTime=(()=>{
     const controller=request=new AbortController();
     // Don't stall at midnight on a slow refresh. A previously verified
     // sample plus elapsed monotonic time is enough to finish offline.
-    const remaining=serverAt===undefined?Infinity:target-serverAt-(performance.now()-checkedAt);
+    const sent=performance.now();
+    const remaining=serverAt===undefined?Infinity:target-serverAt-(sent-checkedAt);
     if(remaining<=0){finish();return}
     const expiry=setTimeout(()=>controller.abort(),Math.min(3800,Math.ceil(remaining)));
     let serverDate=NaN;
@@ -86,11 +87,16 @@ const openingTime=(()=>{
     finally{clearTimeout(expiry)}
     if(controller!==request||opened||document.hidden)return;
     request=null;
+    const received=performance.now();
+    // A delayed response cannot undo verified time that has already passed.
+    const advanced=serverAt===undefined?-Infinity:serverAt+(received-checkedAt);
     if(Number.isFinite(serverDate)){
-      checkedAt=performance.now();
-      serverAt=serverDate;
-      const fraction=Date.now()-serverDate;
-      offset=fraction>=0&&fraction<1000?fraction:0
+      checkedAt=received;
+      serverAt=Math.max(advanced,serverDate);
+      // Only use the local fraction for display and scheduling a recheck.
+      // The header can be up to a second plus one round trip behind.
+      const fraction=Date.now()-serverAt;
+      offset=fraction>=0&&fraction<1000+(received-sent)?fraction:0
     }else if(serverAt===undefined){
       // File previews have no HTTP clock. On the published page, retry
       // rather than let an unverified device date unlock the show early.
@@ -102,14 +108,14 @@ const openingTime=(()=>{
       checkedAt=performance.now();serverAt=Date.now()
     }else{
       offset=0;
-      serverAt+=performance.now()-checkedAt;
-      checkedAt=performance.now()
+      serverAt=advanced;
+      checkedAt=received
     }
     // An early estimate may have fallen inside the last server second.
     // Keep showing 01 while waiting for a fresh midnight confirmation.
-    if(remaining<1000&&serverAt<target&&Number.isFinite(serverDate)){
+    if(serverAt<target&&serverAt+offset>=target){
       render(1);
-      timer=setTimeout(synchronise,Math.min(220,Math.ceil(remaining)));
+      timer=setTimeout(synchronise,Math.min(180,Math.ceil(target-serverAt)));
       return
     }
     tick()
